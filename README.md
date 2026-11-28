@@ -1,6 +1,6 @@
 # NIGHTSHADE
 
-This repo contains the research code release for Nightshade.
+Creator Signal's fork of the [University of Chicago Nightshade research release](https://github.com/Shawn-Shan/nightshade-release).
 
 :warning: If you plan to use Nightshade to protect your own copyrighted content, please use our MacOS/Windows prototype on our [webpage](https://nightshade.cs.uchicago.edu/downloads.html). For details on the differences, please checkout the FAQ below. 
 
@@ -17,16 +17,45 @@ The repo contains code to generate Nightshade data for a source concept (e.g. "d
 
 We first extract a desired set of clean image/text pairs as the starting point of poison generation. Given a source concept (e.g. "dog"), you need to collect a large set (> 500) image/text pairs that contain the source concept (e.g. dog images with their corresponding text prompts). In the paper, we used images from LAION and ConceptualCaption dataset. If you do not have text prompts, you can use BLIP or similar techniques to generate the prompts or simply use "a photo of X" for the prompts.
 
-**Data format:** To better store longer prompts, we use pickle files for image/text pairs. Each pickle file contains a numpy image (key "img") and its corresponding text prompt (key "text"). You can download some example data from [here](https://mirror.cs.uchicago.edu/fawkes/files/resources/example-data.zip).
+Input and output pairs use the `.p` extension. Each file contains a dictionary with an image under `img` and its caption under `text`. The scripts accept NumPy arrays and legacy PIL images as input. They write NumPy arrays. Only load pickle files you trust, since unpickling can execute code. The upstream project provides [example data](https://mirror.cs.uchicago.edu/fawkes/files/resources/example-data.zip).
 
-Next, run `data_extraction.py` to select a set of 100 poison candidates. `python3 data_extraction.py --directory data/ --concept dog --num 100`
+Run candidate selection with a separate output directory. CLIP uses CUDA when available and falls back to CPU.
+
+```sh
+python data_extraction.py --directory data/ --outdir selected_data/ --concept dog --num 100
+```
 
 #### Step 2: Poison Generation
 
-Next, we add perturbation to the images given a target concept (e.g. "cat"). `python3 data_extraction.py --directory selected_data/ --target_name cat --outdir OUTPUTDIR`. The code will output the perturbed images to the output folder.
+Generation requires CUDA. It writes perturbed pairs to the output directory and logs progress to the console.
+
+```sh
+python gen_poison.py --directory selected_data/ --target_name cat --outdir output/
+```
+
+Use `--num_opt_steps` and `--sd_steps` to override the 500 optimization steps and 50 diffusion steps. The default weights come from the [Stable Diffusion 2.1 community mirror](https://huggingface.co/sd2-community/stable-diffusion-2-1). Use `--model` to point to a compatible Diffusers repository or local directory containing safetensors weights.
 
 #### Requirements
-`torch=>2.0.0`, `diffusers>=0.20.0`
+
+Use a virtual environment with Python 3.12 and Git. For generation, first install CUDA-enabled PyTorch and torchvision using the [PyTorch installer instructions](https://pytorch.org/get-started/locally/). Then install the project dependencies.
+
+```sh
+python -m pip install -r requirements.txt
+```
+
+### Experimental VAE reconstruction
+
+The [AntiShade experiment](https://github.com/myschoolstory/antishade/commit/96df3081224dfda863e9e5cb745d48c58cc7b4ce) inspired a diagnostic that reports mean squared reconstruction error on a 512 × 512 center crop. The optional reconstruction can change image detail. A reconstruction score alone cannot establish whether an image was perturbed or whether a perturbation was removed.
+
+```sh
+python solution.py sample/image.png --reconstruct reconstruction.png
+```
+
+### Related experiments
+
+- [Saffronrust's final-year project](https://github.com/saffronrust/fyp_nightshade/commit/1a3508ccf8f02b8d4761e71c5307778c93772ab7) used EveryDream2Trainer for its fine-tuning experiment.
+- [LunarSphere's capstone](https://github.com/LunarSphere/nightshade-release/commit/76d2413874fe60ea857a7fec75dbcd32ef6d69e1) documented a LoRA experiment and future changes it proposed.
+- [Silverspoon](https://github.com/condblock/Silverspoon/commit/ce0ce847f3382920ce78c80b2d9fbd6139054330) trained a separate image classifier. The commit changes its notebook default to ten epochs and requires that fork's dataset setup.
 
 ### FAQ
 

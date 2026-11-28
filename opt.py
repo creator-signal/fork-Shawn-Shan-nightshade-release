@@ -1,18 +1,25 @@
-import os
+import logging
 from diffusers import StableDiffusionPipeline
 import torch
 import numpy as np
-import torch.utils.data
 from einops import rearrange
 from PIL import Image
 from torchvision import transforms
 
+DEFAULT_MODEL = "sd2-community/stable-diffusion-2-1"
+DEFAULT_MODEL_REVISION = "bb2154823665391b4fb29b0b9cf82a198964ee05"
+
 
 class PoisonGeneration(object):
-    def __init__(self, target_concept, device, eps=0.05):
+    def __init__(self, target_concept, device, eps=0.05, num_opt_steps=500, sd_steps=50, model=None):
+        if num_opt_steps < 1 or sd_steps < 1:
+            raise ValueError("Step counts must be positive")
         self.eps = eps
         self.target_concept = target_concept
         self.device = device
+        self.model = model or DEFAULT_MODEL
+        self.num_opt_steps = num_opt_steps
+        self.sd_steps = sd_steps
         self.full_sd_model = self.load_model()
         self.transform = self.resizer()
 
@@ -26,21 +33,26 @@ class PoisonGeneration(object):
         return image_transforms
 
     def load_model(self):
+        weight_options = {}
+        if self.model == DEFAULT_MODEL:
+            weight_options = {"revision": DEFAULT_MODEL_REVISION, "variant": "fp16"}
         pipeline = StableDiffusionPipeline.from_pretrained(
-            "stabilityai/stable-diffusion-2-1",
+            self.model,
             safety_checker=None,
-            revision="fp16",
             torch_dtype=torch.float16,
+            use_safetensors=True,
+            **weight_options,
         )
         pipeline = pipeline.to(self.device)
         return pipeline
 
     def generate_target(self, prompts):
-        torch.manual_seed(123)  # ensuring the target image is consistent across poison set
+        generator = torch.Generator(device=self.device).manual_seed(123)
         with torch.no_grad():
-            target_imgs = self.full_sd_model(prompts, guidance_scale=7.5, num_inference_steps=50,
-                                             height=512, width=512).images
-        target_imgs[0].save("target.png")
+            target_imgs = self.full_sd_model(
+                prompts, guidance_scale=7.5, num_inference_steps=self.sd_steps,
+                generator=generator, height=512, width=512,
+            ).images
         return target_imgs[0]
 
     def get_latent(self, tensor):
@@ -63,7 +75,7 @@ class PoisonGeneration(object):
 
         modifier = torch.clone(source_tensor) * 0.0
 
-        t_size = 500
+        t_size = self.num_opt_steps
         max_change = self.eps / 0.5  # scale from 0,1 to -1,1
         step_size = max_change
 
@@ -83,8 +95,8 @@ class PoisonGeneration(object):
             modifier = torch.clamp(modifier, -max_change, max_change)
             modifier = modifier.detach()
 
-            if i % 50 == 0:
-                print("# Iter: {}\tLoss: {:.3f}".format(i, loss.mean().item()))
+            if i % 50 == 0 or i == t_size - 1:
+                logging.info("Iteration %d/%d, loss %.3f", i + 1, t_size, loss.item())
 
         final_adv_batch = torch.clamp(modifier + source_tensor, -1.0, 1.0)
         final_img = tensor2img(final_adv_batch)
